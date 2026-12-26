@@ -396,7 +396,7 @@ export default function ResearchAnalyticsPage() {
         <EmptyState
           icon={BarChart3}
           title="No evaluation runs imported yet"
-          description="Execute the SQuAD v1.1 and MNLI/FEVER evaluation notebook in Google Colab and import the resulting JSON file to generate real research charts here."
+          description="Execute the SQuAD v1.1 and MNLI evaluation notebook in Google Colab and import the resulting JSON file to generate real research charts here."
           action={
             <button onClick={() => fileRef.current?.click()} className="btn-primary">
               <Download className="h-4 w-4 rotate-180" /> Import Evaluation JSON
@@ -488,7 +488,7 @@ export default function ResearchAnalyticsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="text-lg font-bold text-navy-900 dark:text-white">{run.run_name}</h2>
                       <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-                        <Database className="h-3 w-3" /> {run.dataset_name}
+                        <Database className="h-3 w-3" /> {run.dataset_name === 'MNLI/FEVER-Schema' ? 'MNLI (validation_matched)' : run.dataset_name}
                       </span>
                       {sampleSize != null && (
                         <span className="rounded-full bg-navy-900 px-2.5 py-0.5 text-xs font-mono font-semibold text-white dark:bg-indigo-700">
