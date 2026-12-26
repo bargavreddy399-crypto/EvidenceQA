@@ -1,0 +1,8 @@
+# EvidenceQA Hugging Face Spaces Inference Server (CPU-friendly)
+# Install torch CPU wheel in Docker via --extra-index-url https://download.pytorch.org/whl/cpu
+fastapi>=0.115.0,<1.0.0
+uvicorn>=0.30.0,<1.0.0
+pydantic>=2.7.0,<3.0.0
+transformers>=4.44.0,<5.0.0
+sentencepiece>=0.2.0
+torch>=2.3.0
