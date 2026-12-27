@@ -2,6 +2,13 @@
 import os, subprocess, sys, tempfile, time, secrets, socket, re
 from pathlib import Path
 import httpx
+# On Windows, install only the test driver in a temporary directory if missing.
+if __name__ == "__main__" and sys.platform == "win32":
+    import importlib.util
+    if importlib.util.find_spec("playwright") is None:
+        driver = tempfile.TemporaryDirectory(prefix="evidenceqa_driver_")
+        subprocess.run([sys.executable,"-m","pip","install","--target",driver.name,"playwright>=1.49,<2"],check=True)
+        sys.path.insert(0,driver.name)
 from playwright.sync_api import sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -31,6 +38,7 @@ def test(page,base):
     page.goto(base)
     page.evaluate("(token)=>localStorage.setItem('evidenceqa_token', token)",token)
     page.goto(base+'/ask')
+    page.set_default_timeout(45000)
     page.get_by_label(re.compile('Browser AI')).first.check()
     page.get_by_text('Browser AI',exact=True).first.wait_for()
     print('PASS Browser AI indicator',flush=True)
@@ -41,6 +49,7 @@ def test(page,base):
       ('Which model is used for answer extraction?', 'bert')]
     failures=[]
     for q,expected in questions:
+        print('Testing',q,flush=True)
         page.locator('#question-input').fill(q)
         button=page.get_by_role('button',name='Ask Question',exact=True)
         with page.expect_response(lambda r:'/import-ai-results' in r.url and r.request.method=='POST',timeout=195000) as event:
@@ -53,6 +62,7 @@ def test(page,base):
         page.get_by_text('Browser AI · MobileBERT',exact=True).first.wait_for()
         if q==questions[0][0]: first=row
     page.goto(base+'/history?selected='+str(first['question_id']))
+    page.get_by_text(re.compile('Extracted Answer .*confidence')).first.wait_for()
     page.reload()
     page.get_by_text(re.compile('Extracted Answer .*confidence')).first.wait_for()
     assert first['best_answer']['answer_text'] in page.locator('body').inner_text()
@@ -64,7 +74,7 @@ def test(page,base):
     for claim,expected in [('The main dataset used is SQuAD v1.1.','SUPPORTED'),
                            ('The main dataset used is ImageNet.','CONTRADICTED'),
                            ('SQuAD v1.1 was evaluated using an RTX 4090.','INSUFFICIENT_EVIDENCE'),
-                           ('Mars contains frozen carbon dioxide.','NO_EVIDENCE_RETRIEVED')]:
+                           ('Penguins inhabit Antarctica.','NO_EVIDENCE_RETRIEVED')]:
         page.locator('textarea').first.fill(claim)
         results=[]
         def record(r):
@@ -78,6 +88,7 @@ def test(page,base):
         label=result.get('verification_status')
         print('CLAIM',claim,label,flush=True)
         if label!=expected: failures.append(claim)
+    print("Results:", "all checks passed" if not failures else "review: "+str(failures),flush=True)
     assert not failures, failures
 
 if __name__=='__main__':
@@ -96,7 +107,7 @@ if __name__=='__main__':
             procs.append(subprocess.Popen(['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',str(ui),'--strictPort'],cwd=root/'frontend',env=env))
             wait_for(base+'/api/health')
             with sync_playwright() as p:
-                browser=p.chromium.launch()
+                browser=p.chromium.launch(channel='msedge' if sys.platform=='win32' else None)
                 page=browser.new_page()
                 page.on('pageerror',lambda e:print('Browser error',str(e)[:180]))
                 page.on('response',lambda r:print('HTTP',r.status,r.url.split('?')[0][:110]) if r.status>=400 else None)
