@@ -288,8 +288,8 @@ export default function AskQuestionsPage() {
                   <input
                     type="checkbox"
                     className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500"
-                    disabled={browserAI} checked={!browserAI && useCloud}
-                    disabled={!canUseCloud}
+                    checked={!browserAI && useCloud}
+                    disabled={browserAI || !canUseCloud}
                     onChange={(e) => setUseCloud(e.target.checked)}
                   />
                   <span className="text-sm font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
