@@ -1,3 +1,4 @@
+import BrowserAnswer from './BrowserAnswer'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -42,6 +43,8 @@ export default function AskQuestionsPage() {
   const [question, setQuestion] = useState('')
   const [retriever, setRetriever] = useState(settings?.default_retriever || 'bm25')
   const [topK, setTopK] = useState(settings?.top_k || 10)
+  const [browserAI,setBrowserAI] = useState(false)
+  const [previewId,setPreviewId] = useState(null)
   const [useCloud, setUseCloud] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
@@ -105,9 +108,10 @@ export default function AskQuestionsPage() {
           retriever,
           top_k: Number(topK),
           document_ids: selectedDocs.length > 0 ? selectedDocs : null,
-          use_cloud_ai: useCloud,
+          use_cloud_ai: browserAI ? false : useCloud,
         },
       })
+      setPreviewId(browserAI ? data.question_id : null)
       setResult(data)
       if (data.retrieved_bm25?.length > 0) setActiveTab('bm25')
       else setActiveTab('tfidf')
@@ -122,6 +126,7 @@ export default function AskQuestionsPage() {
   }
 
   const loadFromHistory = async (id) => {
+    setPreviewId(null)
     setSubmitting(true)
     setCopied(false)
     setShowMoreCandidates(false)
@@ -180,6 +185,7 @@ export default function AskQuestionsPage() {
           body: parsed,
         }
       )
+      setPreviewId(null)
       setResult(updated)
       loadRecentHistory()
       toast.success('Validated and imported real Colab AI results!')
@@ -282,12 +288,12 @@ export default function AskQuestionsPage() {
                   <input
                     type="checkbox"
                     className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500"
-                    checked={useCloud}
+                    disabled={browserAI} checked={!browserAI && useCloud}
                     disabled={!canUseCloud}
                     onChange={(e) => setUseCloud(e.target.checked)}
                   />
                   <span className="text-sm font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                    {useCloud ? (
+                    {!browserAI && useCloud ? (
                       <Cloud className="h-4 w-4 text-indigo-500" />
                     ) : (
                       <Cpu className="h-4 w-4 text-slate-400" />
@@ -351,7 +357,14 @@ export default function AskQuestionsPage() {
                 {submitting ? 'Processing...' : 'Ask Question'}
               </button>
             </div>
+            <label className="block text-sm">
+              <input type="checkbox" checked={browserAI} disabled={submitting}
+                onChange={e=>{setBrowserAI(e.target.checked);setUseCloud(false);setPreviewId(null)}} />
+              {' '}Browser AI preview · one CPU thread, top passage only. Downloads two compact models and runtime from Hugging Face and jsDelivr on demand. No cloud inference. Uncheck to stop.
+            </label>
           </form>
+          {browserAI && result && previewId === result.question_id &&
+            <BrowserAnswer key={previewId} result={result} />}
 
           {docs.length === 0 && (
             <EmptyState
