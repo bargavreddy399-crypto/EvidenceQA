@@ -70,7 +70,8 @@ def test(page,base):
         def record(r):
             if r.url.endswith('/verification/claim') and r.request.method=='POST': results.append(r)
         page.on('response',record)
-        page.get_by_role('button',name='Verify Claim',exact=True).click()
+        with page.expect_response(lambda r:r.url.endswith('/verification/claim') and r.request.method=='POST'):
+            page.get_by_role('button',name='Verify Claim',exact=True).click()
         page.get_by_role('button',name='Verify Claim',exact=True).wait_for(timeout=195000)
         page.remove_listener('response',record)
         result=results[-1].json()
@@ -82,6 +83,7 @@ def test(page,base):
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as folder:
         port,ui=free_port(),free_port()
+        while ui==port: ui=free_port()
         api=f'http://127.0.0.1:{port}'
         base=f'http://127.0.0.1:{ui}'
         env=dict(os.environ,DATABASE_URL='sqlite:///'+Path(folder,'test.db').as_posix(),
