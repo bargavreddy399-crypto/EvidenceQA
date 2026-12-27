@@ -46,10 +46,10 @@ def verify_independent_claim(
     if not ranked:
         return IndependentClaimResponse(
             status="no_evidence_passages",
-            message="No passages matched the keywords in your claim. AI verification unavailable.",
+            message="No passage matched the claim. Try a name or keyword from your document. The model did not run.",
             cloud_status="lightweight_only",
             verification_available=False,
-            verification_status="AI verification unavailable",
+            verification_status="NO_EVIDENCE_RETRIEVED",
             claim=payload.claim,
             retrieved_evidence=[],
         )

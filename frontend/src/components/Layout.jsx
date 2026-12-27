@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   FileText,
@@ -52,7 +52,12 @@ export default function Layout() {
     navigate('/')
   }
 
-  const isCloudMode = settings?.operating_mode === 'cloud' && settings?.cloud_ai_consent
+  const [browserAI,setBrowserAI] = useState(false)
+  const [askCloud,setAskCloud] = useState(false)
+  const { pathname } = useLocation()
+  const browserActive = browserAI && ['/ask','/verification'].includes(pathname)
+  const isCloudMode = !browserActive && (pathname === '/ask' ? askCloud :
+    settings?.operating_mode === 'cloud' && settings?.cloud_ai_consent)
 
   const SidebarContent = ({ mobile = false }) => (
     <div className="flex h-full flex-col bg-navy-900 text-slate-200 border-r border-navy-800">
@@ -192,11 +197,11 @@ export default function Layout() {
                   ? 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:border-indigo-800'
                   : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200 dark:bg-navy-800 dark:text-slate-300 dark:border-navy-700'
               }`}
-              title="Configure operating mode in Settings"
+              title={browserActive ? 'Browser AI enabled on this page' : 'Configure operating mode in Settings'}
             >
               {isCloudMode ? <Cloud className="h-3.5 w-3.5" /> : <Cpu className="h-3.5 w-3.5" />}
               <span className="hidden sm:inline">
-                {isCloudMode ? 'Cloud AI Mode' : 'Lightweight Mode'}
+                {browserActive ? 'Browser AI' : isCloudMode ? 'Cloud AI Mode' : 'Lightweight Mode'}
               </span>
             </Link>
 
@@ -213,7 +218,7 @@ export default function Layout() {
 
         {/* Page body */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
-          <Outlet />
+          <Outlet context={{ browserAI, setBrowserAI, askCloud, setAskCloud }} />
         </main>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { useOutletContext } from 'react-router-dom'
 import { saveBrowserAnswer } from './BrowserAnswer'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -43,8 +44,8 @@ export default function AskQuestionsPage() {
   const [question, setQuestion] = useState('')
   const [retriever, setRetriever] = useState(settings?.default_retriever || 'bm25')
   const [topK, setTopK] = useState(settings?.top_k || 10)
-  const [browserAI,setBrowserAI] = useState(false)
-  const [useCloud, setUseCloud] = useState(false)
+  const {browserAI, setBrowserAI} = useOutletContext()
+  const {askCloud: useCloud, setAskCloud: setUseCloud} = useOutletContext()
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
   const [activeTab, setActiveTab] = useState('bm25')
@@ -224,7 +225,7 @@ export default function AskQuestionsPage() {
       ? allPassages.find((p) => p.passage_id === activePassageId)
       : null
   const verificationStatusText =
-    result?.verification?.label || result?.verification_status || 'AI verification unavailable'
+    result?.status === 'no_relevant_passages' ? 'NO_EVIDENCE_RETRIEVED' : result?.verification?.label || result?.verification_status || 'AI verification unavailable'
 
   const retrievalCount =
     Math.max(result?.retrieved_bm25?.length || 0, result?.retrieved_tfidf?.length || 0)
@@ -431,7 +432,7 @@ export default function AskQuestionsPage() {
                     <div className="text-sm font-semibold text-navy-900 dark:text-white truncate">
                       {result.verification_available
                         ? verificationStatusText.replace('_', ' ')
-                        : 'AI verification unavailable'}
+                        : result.status === 'no_relevant_passages' ? 'No Evidence Retrieved' : 'AI verification unavailable'}
                     </div>
                   </div>
                 </div>
@@ -736,10 +737,10 @@ export default function AskQuestionsPage() {
                 ) : (
                   <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-sm text-slate-600 dark:border-navy-700 dark:bg-navy-950/50 dark:text-slate-300">
                     <p className="font-semibold text-navy-900 dark:text-white">
-                      AI verification unavailable
+                      {result.status === 'no_relevant_passages' ? 'No Evidence Retrieved' : 'AI verification unavailable'}
                     </p>
                     <p className="mt-1 text-xs leading-relaxed">
-                      Enable Browser AI and ask again to check a source locally, or configure remote verification in Settings.
+                      {result.status === 'no_relevant_passages' ? 'Try terms from your document. Verification needs a source passage.' : 'Enable Browser AI and ask again to check a source locally, or configure remote verification in Settings.'}
                     </p>
                     <Link
                       to="/settings"

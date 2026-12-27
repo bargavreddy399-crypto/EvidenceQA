@@ -1,3 +1,4 @@
+import { useOutletContext } from 'react-router-dom'
 import { infer } from './BrowserAnswer'
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -14,7 +15,7 @@ export default function EvidenceVerificationPage() {
   const { settings } = useAuth()
   const toast = useToast()
 
-  const [browserAI, setBrowserAI] = useState(false)
+  const {browserAI, setBrowserAI} = useOutletContext()
   const [claim, setClaim] = useState('')
   const [retriever, setRetriever] = useState('bm25')
   const [topK, setTopK] = useState(5)

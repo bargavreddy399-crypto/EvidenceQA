@@ -306,7 +306,7 @@ export default function QuestionHistoryPage() {
                   ) : (
                     <div className="rounded-lg border border-dashed border-slate-300 px-4 py-3 text-xs text-slate-600 dark:border-navy-700 dark:text-slate-300 flex items-center justify-between">
                       <span>No real NLI verification has been imported for this question.</span>
-                      <VerificationBadge label="AI verification unavailable" />
+                      <VerificationBadge label={detail.status === 'no_relevant_passages' ? 'NO_EVIDENCE_RETRIEVED' : 'AI verification unavailable'} />
                     </div>
                   )}
 

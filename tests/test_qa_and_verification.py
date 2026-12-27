@@ -99,3 +99,18 @@ def test_evaluation_import_and_exports(client):
     assert b"90.00%" in p_exp.content
 
     assert client.delete(f"/api/evaluation/{eid}", headers=h).status_code == 200
+
+
+def test_claim_without_passage_has_no_model_verdict(client):
+    headers, _ = register_and_login(client, "unmatched@example.com")
+    doc = client.post("/api/documents/text", headers=headers, json={
+        "title": "Library", "text": "The university library opens at eight every morning."
+    })
+    assert doc.status_code == 201
+    response = client.post("/api/verification/claim", headers=headers,
+                           json={"claim": "Mars contains frozen carbon dioxide.", "browser_only": True})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["verification_status"] == "NO_EVIDENCE_RETRIEVED"
+    assert result["verification"] is None
+    assert not result["verification_available"]

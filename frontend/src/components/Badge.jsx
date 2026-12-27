@@ -5,6 +5,9 @@ export function VerificationBadge({ label, size = 'sm' }) {
   const pad = size === 'lg' ? 'px-3.5 py-1.5 text-sm' : 'px-2.5 py-0.5 text-xs'
   const iconSize = size === 'lg' ? 'h-4 w-4' : 'h-3.5 w-3.5'
 
+  if (label === 'NO_EVIDENCE_RETRIEVED') {
+    return <span className={`inline-flex items-center gap-1 rounded-full bg-slate-100 text-slate-700 dark:bg-navy-800 dark:text-slate-200 ${pad}`}><HelpCircle className={iconSize} />No Evidence Retrieved</span>
+  }
   if (label === 'SUPPORTED') {
     return (
       <span
