@@ -16,7 +16,14 @@ async function loadModels(claimOnly) {
 function statement(question, answer) {
   const q = question.trim().replace(/[?]+$/, '').trim()
   const a = answer.trim().replace(/\.$/, '')
-  let m = q.match(/^(?:which|what) (?:dataset|model|algorithm|method|language|tool) ((?:is|was|are|were) .+)$/i)
+  // Turn count questions into factual claims without adding the expected label.
+  let m = q.match(/^how many (.+?) (?:are|were) (?:included )?in (.+)$/i)
+  if (m) return m[2]+' contains '+a+' '+m[1]+'.'
+  m = q.match(/^how many (.+?) (are|were) included$/i)
+  if (m) return a+' '+m[1]+' '+m[2]+' included.'
+  m = q.match(/^how many (.+?) (?:does|did) (.+?) (?:contain|include|have)$/i)
+  if (m) return m[2]+' contains '+a+' '+m[1]+'.'
+  m = q.match(/^(?:which|what) (?:dataset|model|algorithm|method|language|tool) ((?:is|was|are|were) .+)$/i)
   if (m) return a+' '+m[1]+'.'
   m = q.match(/^who (.+)$/i)
   if (m) return a+' '+m[1]+'.'

@@ -2,14 +2,10 @@
 import os, subprocess, sys, tempfile, time, secrets, socket, re
 from pathlib import Path
 import httpx
-# On Windows, install only the test driver in a temporary directory if missing.
-if __name__ == "__main__" and sys.platform == "win32":
-    import importlib.util
-    if importlib.util.find_spec("playwright") is None:
-        driver = tempfile.TemporaryDirectory(prefix="evidenceqa_driver_")
-        subprocess.run([sys.executable,"-m","pip","install","--target",driver.name,"playwright>=1.49,<2"],check=True)
-        sys.path.insert(0,driver.name)
-from playwright.sync_api import sync_playwright
+import importlib.util
+import shutil
+import threading
+import uvicorn
 
 root = Path(__file__).resolve().parents[1]
 def free_port():
@@ -20,7 +16,7 @@ def free_port():
 def wait_for(url):
     for _ in range(60):
         try:
-            if httpx.get(url).is_success: return
+            if httpx.get(url,trust_env=False).is_success: return
         except httpx.HTTPError: pass
         time.sleep(.5)
     raise RuntimeError('Server unavailable: '+url)
@@ -58,7 +54,10 @@ def test(page,base):
         row=event.value.json()
         answer=row['best_answer']['answer_text']
         print('QA',q,repr(answer),row['verification']['label'],flush=True)
-        if expected not in answer.lower(): failures.append(q)
+        if answer.strip().casefold() != expected.casefold():
+            failures.append("Wrong answer: "+q)
+        if row['verification']['label'] != 'SUPPORTED':
+            failures.append("Unverified answer: "+q+" | "+row['verification']['claim_text'])
         page.get_by_text('Browser AI · MobileBERT',exact=True).first.wait_for()
         if q==questions[0][0]: first=row
     page.goto(base+'/history?selected='+str(first['question_id']))
@@ -88,32 +87,78 @@ def test(page,base):
         label=result.get('verification_status')
         print('CLAIM',claim,label,flush=True)
         if label!=expected: failures.append(claim)
-    print("Results:", "all checks passed" if not failures else "review: "+str(failures),flush=True)
+    if failures: print("Review:", failures, flush=True)
     assert not failures, failures
 
-if __name__=='__main__':
-    with tempfile.TemporaryDirectory() as folder:
-        port,ui=free_port(),free_port()
-        while ui==port: ui=free_port()
-        api=f'http://127.0.0.1:{port}'
-        base=f'http://127.0.0.1:{ui}'
-        env=dict(os.environ,DATABASE_URL='sqlite:///'+Path(folder,'test.db').as_posix(),
-                 UPLOAD_DIR=str(Path(folder,'uploads')),JWT_SECRET_KEY=secrets.token_hex(32),
-                 EVIDENCEQA_BACKEND=api,VITE_API_BASE_URL='',CLOUD_AI_BASE_URL='',CLOUD_AI_API_KEY='')
-        procs=[]
-        try:
-            procs.append(subprocess.Popen([sys.executable,'-m','uvicorn','app.main:app','--port',str(port),'--no-access-log'],cwd=root/'backend',env=env))
-            wait_for(api+'/api/health')
-            procs.append(subprocess.Popen(['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',str(ui),'--strictPort'],cwd=root/'frontend',env=env))
-            wait_for(base+'/api/health')
-            with sync_playwright() as p:
-                browser=p.chromium.launch(channel='msedge' if sys.platform=='win32' else None)
-                page=browser.new_page()
-                page.on('pageerror',lambda e:print('Browser error',str(e)[:180]))
-                page.on('response',lambda r:print('HTTP',r.status,r.url.split('?')[0][:110]) if r.status>=400 else None)
-                test(page,base)
-                browser.close()
-        finally:
-            for proc in reversed(procs):
-                if proc.poll() is None: proc.terminate()
-                proc.wait(timeout=10)
+
+def run_isolated(folder):
+    # Start the backend in this child, never a Windows venv redirector subprocess.
+    # When the child exits, all SQLite and native extension handles close together.
+    driver = Path(folder, "driver")
+    if driver.is_dir():
+        sys.path.insert(0, str(driver))
+    from playwright.sync_api import sync_playwright
+    port,ui=free_port(),free_port()
+    while ui==port: ui=free_port()
+    api=f'http://127.0.0.1:{port}'
+    base=f'http://127.0.0.1:{ui}'
+    env=dict(os.environ,DATABASE_URL='sqlite:///'+Path(folder,'test.db').as_posix(),
+             UPLOAD_DIR=str(Path(folder,'uploads')),JWT_SECRET_KEY=secrets.token_hex(32),
+             EVIDENCEQA_BACKEND=api,VITE_API_BASE_URL='',CLOUD_AI_BASE_URL='',CLOUD_AI_API_KEY='')
+    os.environ.update(env)
+    sys.path.insert(0, str(root / 'backend'))
+    server = uvicorn.Server(uvicorn.Config("app.main:app",host="127.0.0.1",port=port,access_log=False))
+    thread = threading.Thread(target=server.run,daemon=True)
+    frontend = None
+    thread.start()
+    try:
+        wait_for(api+'/api/health')
+        frontend=subprocess.Popen(['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',str(ui),'--strictPort'],cwd=root/'frontend',env=env)
+        wait_for(base+'/api/health')
+        with sync_playwright() as p:
+            browser=p.chromium.launch(channel='msedge' if sys.platform=='win32' else None)
+            page=browser.new_page()
+            page.on('pageerror',lambda e:print('Browser error',str(e)[:180]))
+            page.on('response',lambda r:print('HTTP',r.status,r.url.split('?')[0][:110]) if r.status>=400 else None)
+            test(page,base)
+            browser.close()
+    finally:
+        server.should_exit = True
+        if frontend and frontend.poll() is None:
+            frontend.terminate()
+            try:
+                frontend.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                frontend.kill()
+                frontend.wait()
+        thread.join(timeout=10)
+        if thread.is_alive():
+            raise RuntimeError("Backend did not stop cleanly")
+
+
+def run_parent():
+    folder = tempfile.mkdtemp(prefix="evidenceqa_smoke_")
+    try:
+        if sys.platform == "win32" and importlib.util.find_spec("playwright") is None:
+            subprocess.run([sys.executable, "-m", "pip", "install", "--target",
+                            str(Path(folder, "driver")), "playwright>=1.49,<2"], check=True)
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--child", folder])
+    finally:
+        for attempt in range(6):
+            try:
+                shutil.rmtree(folder)
+                break
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.2 * (attempt+1))
+    if result.returncode == 0:
+        print("Results: all checks passed. Temporary files removed.")
+    return result.returncode
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--child":
+        run_isolated(sys.argv[2])
+    else:
+        sys.exit(run_parent())
