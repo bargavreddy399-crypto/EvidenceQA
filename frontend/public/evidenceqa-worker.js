@@ -1,12 +1,12 @@
 // Module worker. No inference endpoint, token or document upload.
 let models
-async function loadModels() {
+async function loadModels(claimOnly) {
   const {pipeline, env, AutoTokenizer, AutoModelForSequenceClassification} =
     await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.2/dist/transformers.min.js')
   env.allowLocalModels = false
   env.backends.onnx.wasm.numThreads = 1
   const options = {device:'wasm', dtype:'q8'}
-  const qa = await pipeline('question-answering','onnx-community/mobilebert-uncased-squad-v2-ONNX',options)
+  const qa = claimOnly ? null : await pipeline('question-answering','onnx-community/mobilebert-uncased-squad-v2-ONNX',options)
   const name = 'Xenova/mobilebert-uncased-mnli'
   const tokenizer = await AutoTokenizer.from_pretrained(name)
   const nli = await AutoModelForSequenceClassification.from_pretrained(name,options)
@@ -52,16 +52,25 @@ function locate(context, decoded) {
   return found && {start:found.index,answer:found[0]}
 }
 
-self.onmessage = async ({data:{question,passages}}) => {
+self.onmessage = async ({data:{question,passages,claimOnly}}) => {
   try {
-    models ||= loadModels()
+    models ||= loadModels(claimOnly)
     const {qa,tokenizer,nli} = await models
     for (const [index,text] of passages.entries()) {
       const context = text.trim().split(/\s+/).slice(0,180).join(' ')
+      if (claimOnly) {
+        const input = tokenizer(context,{text_pair:question})
+        if (input.input_ids.dims.at(-1)>512) return self.postMessage({error:'Please shorten the claim or passage.'})
+        const {logits} = await nli(input)
+        return self.postMessage({index,...decide(Array.from(logits.data),nli.config.id2label)})
+      }
       const raw = await qa(question,context,{top_k:3})
       const predictions = Array.isArray(raw) ? raw : [raw]
       if (!predictions[0]?.answer?.trim()) continue
-      const match = predictions.map(p=>locate(context,p?.answer)).find(Boolean)
+      const match = predictions.map(p=>{
+        const span = locate(context,p?.answer)
+        return span && Number.isFinite(p.score) ? {...span,score:p.score} : null
+      }).find(Boolean)
       if (!match) continue
       const claim = statement(question,match.answer)
       const input = tokenizer(context,{text_pair:claim})

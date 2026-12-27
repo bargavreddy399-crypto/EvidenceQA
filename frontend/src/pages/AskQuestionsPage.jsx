@@ -1,4 +1,4 @@
-import BrowserAnswer from './BrowserAnswer'
+import { saveBrowserAnswer } from './BrowserAnswer'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -44,7 +44,6 @@ export default function AskQuestionsPage() {
   const [retriever, setRetriever] = useState(settings?.default_retriever || 'bm25')
   const [topK, setTopK] = useState(settings?.top_k || 10)
   const [browserAI,setBrowserAI] = useState(false)
-  const [previewId,setPreviewId] = useState(null)
   const [useCloud, setUseCloud] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState(null)
@@ -101,7 +100,7 @@ export default function AskQuestionsPage() {
     setCopied(false)
     setShowMoreCandidates(false)
     try {
-      const data = await apiRequest('/api/qa/ask', {
+      let data = await apiRequest('/api/qa/ask', {
         method: 'POST',
         body: {
           question: question.trim(),
@@ -111,7 +110,10 @@ export default function AskQuestionsPage() {
           use_cloud_ai: browserAI ? false : useCloud,
         },
       })
-      setPreviewId(browserAI ? data.question_id : null)
+      if (browserAI) {
+        try { data = await saveBrowserAnswer(data) }
+        catch (err) { toast.warning(err.message + ' Showing saved local results.') }
+      }
       setResult(data)
       if (data.retrieved_bm25?.length > 0) setActiveTab('bm25')
       else setActiveTab('tfidf')
@@ -126,7 +128,6 @@ export default function AskQuestionsPage() {
   }
 
   const loadFromHistory = async (id) => {
-    setPreviewId(null)
     setSubmitting(true)
     setCopied(false)
     setShowMoreCandidates(false)
@@ -185,7 +186,6 @@ export default function AskQuestionsPage() {
           body: parsed,
         }
       )
-      setPreviewId(null)
       setResult(updated)
       loadRecentHistory()
       toast.success('Validated and imported real Colab AI results!')
@@ -235,7 +235,7 @@ export default function AskQuestionsPage() {
       <div>
         <h1 className="text-2xl font-bold text-navy-900 dark:text-white">Ask Questions</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Three-stage pipeline: local passage retrieval (TF-IDF / BM25), answer extraction (heuristic sentence ranking or remote transformer QA), and evidence verification (remote NLI).
+          Three-stage pipeline: local passage retrieval (TF-IDF / BM25), answer extraction (heuristic sentence ranking, Browser AI or remote transformer QA), and evidence verification (remote NLI).
         </p>
       </div>
 
@@ -354,17 +354,15 @@ export default function AskQuestionsPage() {
                 ) : (
                   <Send className="h-4 w-4" />
                 )}
-                {submitting ? 'Processing...' : 'Ask Question'}
+                {submitting ? (browserAI ? 'Running Browser AI…' : 'Processing...') : 'Ask Question'}
               </button>
             </div>
             <label className="block text-sm">
               <input type="checkbox" checked={browserAI} disabled={submitting}
-                onChange={e=>{setBrowserAI(e.target.checked);setUseCloud(false);setPreviewId(null)}} />
-              {' '}Browser AI preview · one CPU thread, up to three passages. Downloads two compact models and runtime from Hugging Face and jsDelivr on demand. No cloud inference. Uncheck to stop.
+                onChange={e=>{setBrowserAI(e.target.checked);setUseCloud(false)}} />
+              {' '}Browser AI · one CPU thread, up to three passages. Downloads two compact models and runtime from Hugging Face and jsDelivr on demand. No cloud inference. Results are saved in Question History.
             </label>
           </form>
-          {browserAI && result && previewId === result.question_id &&
-            <BrowserAnswer key={previewId} result={result} />}
 
           {docs.length === 0 && (
             <EmptyState
@@ -449,9 +447,9 @@ export default function AskQuestionsPage() {
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <ModeBadge mode={result.mode_used} status={result.status} />
                         <span className="flex items-center gap-1">
-                          <Clock className="h-3 w-3" /> {result.execution_time_ms.toFixed(1)} ms total
+                          <Clock className="h-3 w-3" /> {result.execution_time_ms.toFixed(1)} ms backend
                         </span>
-                        <span>Remote: {result.cloud_status}</span>
+                        {result.mode_used !== 'browser' && <span>Remote: {result.cloud_status}</span>}
                       </div>
                     </div>
                   </div>
@@ -463,7 +461,7 @@ export default function AskQuestionsPage() {
                   </Link>
                 </div>
 
-                {retrievalCount > 0 && (
+                {retrievalCount > 0 && result.mode_used !== 'browser' && (
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200 dark:border-navy-800">
                     <span className="text-xs text-slate-500 dark:text-slate-400">
                       <strong className="text-navy-900 dark:text-slate-200">Colab Batch AI (No Tunnel):</strong>{' '}
@@ -741,7 +739,7 @@ export default function AskQuestionsPage() {
                       AI verification unavailable
                     </p>
                     <p className="mt-1 text-xs leading-relaxed">
-                      Natural Language Inference (NLI) requires an active remote inference server (Hugging Face Spaces CPU or Google Colab GPU) with explicit privacy consent. No verification label or probability score was fabricated.
+                      Enable Browser AI and ask again to check a source locally, or configure remote verification in Settings.
                     </p>
                     <Link
                       to="/settings"

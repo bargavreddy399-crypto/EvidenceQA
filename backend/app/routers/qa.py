@@ -464,7 +464,7 @@ def _build_question_response(db: Session, row: Question, message_override: str |
     h_best, h_cands, h_ms = extract_top_sentences(row.question_text, p_records, top_n=3, max_passages=5)
     extraction_method = "transformer_qa" if best else ("heuristic_sentence_ranking" if h_best else "none")
     cloud_status = (
-        "colab_batch_imported"
+        "browser" if row.mode_used == "browser" else "colab_batch_imported"
         if row.status == "completed_colab_batch"
         else ("connected" if row.mode_used == "cloud" else "lightweight_only")
     )
@@ -604,7 +604,18 @@ def import_ai_results(
     if not row:
         raise HTTPException(status_code=404, detail="Question record not found.")
 
-    if payload.schema_version != "evidenceqa_ai_batch_v1":
+    browser = payload.schema_version == "evidenceqa_browser_v1"
+    if browser:
+        v_browser = payload.verification
+        if (len(payload.candidates) != 1 or v_browser is None or not v_browser.claim.strip()
+                or v_browser.passage_id != payload.candidates[0].passage_id
+                or abs(v_browser.entailment + v_browser.contradiction + v_browser.neutral - 1) > 0.001):
+            raise HTTPException(status_code=400, detail="Invalid browser verification or source.")
+        if row.mode_used != "lightweight" or db.query(Answer).filter(Answer.question_id == row.id).first():
+            raise HTTPException(status_code=409, detail="This question already has a model result.")
+        payload.qa_model_name = "onnx-community/mobilebert-uncased-squad-v2-ONNX"
+        v_browser.model_name = "Xenova/mobilebert-uncased-mnli"
+    elif payload.schema_version != "evidenceqa_ai_batch_v1":
         raise HTTPException(
             status_code=400,
             detail=f"Unsupported schema_version '{payload.schema_version}'. Expected 'evidenceqa_ai_batch_v1'.",
@@ -754,8 +765,8 @@ def import_ai_results(
         db.add(v_row)
         ver_msg = f"and verified as {label}"
 
-    row.mode_used = "cloud"
-    row.status = "completed_colab_batch"
+    row.mode_used = "browser" if browser else "cloud"
+    row.status = "completed_browser" if browser else "completed_colab_batch"
     row.error_message = ""
     db.commit()
     db.refresh(row)
@@ -763,14 +774,14 @@ def import_ai_results(
     log_activity(
         db,
         current_user.id,
-        "colab_batch_import",
-        f"Imported real Colab AI results for question #{row.id} ({ver_msg})",
+        "browser_inference" if browser else "colab_batch_import",
+        f"Browser AI saved for question #{row.id}" if browser else f"Imported real Colab AI results for question #{row.id} ({ver_msg})",
         {"question_id": row.id, "qa_model": best_ans.model_name},
     )
     return _build_question_response(
         db,
         row,
-        message_override=(
+        message_override="Browser AI · MobileBERT answer and verification saved. Check the claim against the source." if browser else (
             f"Validated and imported real AI results for question #{row.id} "
             f"({best_ans.model_name}, {ver_msg}). Saved to SQLite and Question History."
         ),

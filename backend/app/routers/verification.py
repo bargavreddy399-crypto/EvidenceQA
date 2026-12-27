@@ -54,67 +54,81 @@ def verify_independent_claim(
             retrieved_evidence=[],
         )
 
-    if not user_settings.cloud_ai_consent or user_settings.operating_mode != "cloud":
-        return IndependentClaimResponse(
-            status="evidence_retrieved_cloud_inactive",
-            message=(
-                "AI verification unavailable: Cloud AI Mode (with privacy consent) is not active, "
-                "so NLI verification was NOT run and no label was fabricated. Showing top retrieved candidate evidence passages."
-            ),
-            cloud_status="consent_required" if not user_settings.cloud_ai_consent else "lightweight_only",
-            verification_available=False,
-            verification_status="AI verification unavailable",
-            claim=payload.claim,
-            retrieved_evidence=retrieved_items,
-        )
+    if payload.browser_only or payload.browser_scores is not None:
+        scores = payload.browser_scores
+        if scores is None:
+            return IndependentClaimResponse(
+                status="browser_pending", cloud_status="not_requested",
+                message="Local evidence retrieved for browser verification.",
+                claim=payload.claim, retrieved_evidence=retrieved_items,
+            )
+        if scores.passage_id != ranked[0].passage.passage_id:
+            raise HTTPException(status_code=409, detail="Evidence changed. Verify again.")
+        if abs(scores.entailment + scores.contradiction + scores.neutral - 1) > 0.001:
+            raise HTTPException(status_code=400, detail="Invalid browser probability sum.")
+        nli_data = {"model_name": "Xenova/mobilebert-uncased-mnli", "results": [scores.model_dump()]}
+    else:
+        if not user_settings.cloud_ai_consent or user_settings.operating_mode != "cloud":
+            return IndependentClaimResponse(
+                status="evidence_retrieved_cloud_inactive",
+                message=(
+                    "AI verification unavailable: Cloud AI Mode (with privacy consent) is not active, "
+                    "so NLI verification was NOT run and no label was fabricated. Showing top retrieved candidate evidence passages."
+                ),
+                cloud_status="consent_required" if not user_settings.cloud_ai_consent else "lightweight_only",
+                verification_available=False,
+                verification_status="AI verification unavailable",
+                claim=payload.claim,
+                retrieved_evidence=retrieved_items,
+            )
 
-    config = resolve_cloud_config(user_settings.cloud_base_url, user_settings.cloud_api_key)
-    if not config.base_url:
-        return IndependentClaimResponse(
-            status="evidence_retrieved_cloud_unconfigured",
-            message=(
-                "AI verification unavailable: No remote inference URL (Hugging Face Spaces or Google Colab) "
-                "is configured in Settings. Showing top retrieved evidence passages without fabricating an NLI label."
-            ),
-            cloud_status="unconfigured",
-            verification_available=False,
-            verification_status="AI verification unavailable",
-            claim=payload.claim,
-            retrieved_evidence=retrieved_items,
-        )
+        config = resolve_cloud_config(user_settings.cloud_base_url, user_settings.cloud_api_key)
+        if not config.base_url:
+            return IndependentClaimResponse(
+                status="evidence_retrieved_cloud_unconfigured",
+                message=(
+                    "AI verification unavailable: No remote inference URL (Hugging Face Spaces or Google Colab) "
+                    "is configured in Settings. Showing top retrieved evidence passages without fabricating an NLI label."
+                ),
+                cloud_status="unconfigured",
+                verification_available=False,
+                verification_status="AI verification unavailable",
+                claim=payload.claim,
+                retrieved_evidence=retrieved_items,
+            )
 
-    ev_payload = [
-        {
-            "passage_id": r.passage.passage_id,
-            "text": r.passage.text,
-            "document_title": r.passage.document_title,
-            "page_number": r.passage.page_number,
-        }
-        for r in ranked
-    ]
+        ev_payload = [
+            {
+                "passage_id": r.passage.passage_id,
+                "text": r.passage.text,
+                "document_title": r.passage.document_title,
+                "page_number": r.passage.page_number,
+            }
+            for r in ranked
+        ]
 
-    try:
-        nli_data = call_remote_nli(
-            config=config,
-            claim=payload.claim,
-            evidence_items=ev_payload,
-            entailment_threshold=user_settings.entailment_threshold,
-            contradiction_threshold=user_settings.contradiction_threshold,
-            min_margin=user_settings.min_margin,
-        )
-    except CloudAIError as exc:
-        return IndependentClaimResponse(
-            status="cloud_unavailable",
-            message=(
-                f"AI verification unavailable: Remote NLI server could not be reached ({exc}). "
-                "Showing retrieved passages only; no verification decision was fabricated."
-            ),
-            cloud_status="disconnected",
-            verification_available=False,
-            verification_status="AI verification unavailable",
-            claim=payload.claim,
-            retrieved_evidence=retrieved_items,
-        )
+        try:
+            nli_data = call_remote_nli(
+                config=config,
+                claim=payload.claim,
+                evidence_items=ev_payload,
+                entailment_threshold=user_settings.entailment_threshold,
+                contradiction_threshold=user_settings.contradiction_threshold,
+                min_margin=user_settings.min_margin,
+            )
+        except CloudAIError as exc:
+            return IndependentClaimResponse(
+                status="cloud_unavailable",
+                message=(
+                    f"AI verification unavailable: Remote NLI server could not be reached ({exc}). "
+                    "Showing retrieved passages only; no verification decision was fabricated."
+                ),
+                cloud_status="disconnected",
+                verification_available=False,
+                verification_status="AI verification unavailable",
+                claim=payload.claim,
+                retrieved_evidence=retrieved_items,
+            )
 
     raw_results = nli_data.get("results", [])
     nli_model = nli_data.get("model_name", "cross-encoder/nli-deberta-v3-base")
@@ -183,9 +197,10 @@ def verify_independent_claim(
     return IndependentClaimResponse(
         status="verified",
         message=(
-            f"Verified claim against {len(saved_verifications)} retrieved passage(s) using {nli_model}."
+            "Browser AI · MobileBERT checked the first 180 words of the top passage."
+            if payload.browser_scores is not None else f"Verified claim against {len(saved_verifications)} retrieved passage(s) using {nli_model}."
         ),
-        cloud_status="connected",
+        cloud_status="browser" if payload.browser_scores is not None else "connected",
         verification_available=primary_ver is not None,
         verification_status=primary_ver.label if primary_ver else "AI verification unavailable",
         claim=payload.claim,

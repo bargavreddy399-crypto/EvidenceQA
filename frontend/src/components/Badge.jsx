@@ -80,6 +80,9 @@ export function ExtractionMethodBadge({ method }) {
 }
 
 export function ModeBadge({ mode, status }) {
+  if (mode === 'browser' || status === 'completed_browser') {
+    return <span className="rounded-full bg-teal-100 px-3 py-1 text-xs font-semibold text-teal-900">Browser AI · MobileBERT</span>
+  }
   if (status === 'completed_colab_batch' || mode === 'colab_batch') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-semibold text-violet-800 dark:bg-violet-950/70 dark:text-violet-300 border border-violet-200 dark:border-violet-800">

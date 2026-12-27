@@ -1,37 +1,47 @@
-import React, {useEffect, useState} from 'react'
+import { apiRequest } from '../api/client'
 
-export default function BrowserAnswer({result}) {
-  const [out,setOut] = useState(null)
-  const sources = React.useMemo(() => {
-    const ranked = [...(result.retrieved_bm25 || []), ...(result.retrieved_tfidf || [])]
-    return ranked.filter((p,i)=>p.text?.trim() && ranked.findIndex(x=>x.passage_id===p.passage_id)===i).slice(0,3)
-  },[result])
-  const source = sources[out?.index ?? 0]
-  useEffect(()=>{
-    if (!sources.length) return
-    let worker, timeout
-    const stop = ()=>{ clearTimeout(timeout); worker?.terminate() }
-    const fail = ()=>{stop(); setOut({error:'Browser AI stopped. Check internet access or use the local result below.'})}
-    try {
-      worker = new Worker('/evidenceqa-worker.js?v=2',{type:'module'})
-      worker.onmessage = ({data})=>{stop();setOut(data)}
-      worker.onerror = fail
-      timeout = setTimeout(fail,180000)
-      worker.postMessage({question:result.question_text,passages:sources.map(p=>p.text)})
-    } catch { fail() }
-    return stop
-  },[sources,result.question_text])
-  if (!source?.text) return <p>No passage available for Browser AI.</p>
-  return <section className="card p-5 space-y-3" aria-live="polite">
-    <h2 className="font-bold">Browser AI · MobileBERT · Preview</h2>
-    {!out ? <p>Loading compact models and checking up to three passages…</p> :
-     out.error ? <p>{out.error}</p> : <>
-       <p className="text-xl font-semibold">{out.answer}</p>
-       <p><strong>{out.verdict}</strong> · Claim checked: {out.claim}</p>
-       <p className="text-sm">{Object.entries(out.scores).map(([key,v])=>key+' '+(100*v).toFixed(1)+'%').join(' · ')}</p>
-       <p>{source.document_title} {source.page_number != null && '· Page '+source.page_number}</p>
-       <p>{out.context.slice(0,out.start)}<mark>{out.answer}</mark>{out.context.slice(out.start+out.answer.length)}</p>
-       <small>Check the claim wording. This prediction covers only the displayed passage. Browser results are temporary. Saved results below use the original workflow.</small>
-     </>}
-  </section>
+export function infer(question,sources,claimOnly=false) {
+  return new Promise((resolve,reject)=>{
+    const worker = new Worker('/evidenceqa-worker.js?v=3',{type:'module'})
+    const stop = () => { clearTimeout(timer); worker.terminate() }
+    const fail = () => { stop(); reject(new Error('Browser AI unavailable. Check your connection.')) }
+    const timer = setTimeout(fail,180000)
+    worker.onerror = fail
+    worker.onmessage = ({data}) => {
+      stop()
+      if (data.error) reject(new Error(data.error))
+      else resolve(data)
+    }
+    worker.postMessage({question,passages:sources.map(p=>p.text),claimOnly})
+  })
+}
+
+export async function saveBrowserAnswer(result) {
+  const ranked = [...(result.retrieved_bm25 || []), ...(result.retrieved_tfidf || [])]
+  const sources = ranked.filter((p,i)=>p.text?.trim() && ranked.findIndex(x=>x.passage_id===p.passage_id)===i).slice(0,3)
+  if (!sources.length) return result
+  const out = await infer(result.question_text,sources)
+  const source = sources[out.index]
+  // Map the whitespace-normalized worker span back to the original PDF text.
+  const words = [...source.text.matchAll(/\S+/gu)]
+  const offsets = []
+  for (const m of words) {
+    if (offsets.length) offsets.push(m.index-1)
+    for(let i=0;i<m[0].length;i++) offsets.push(m.index+i)
+    if (offsets.length >= out.start+out.answer.length) break
+  }
+  const start = offsets[out.start]
+  const end = offsets[out.start+out.answer.length-1]+1
+  const answer = source.text.slice(start,end)
+  if (answer.replace(/\s+/gu,' ')!==out.answer) throw new Error('Source text changed. Please retry.')
+  const passage_id = source.passage_id
+  return apiRequest('/api/qa/history/'+result.question_id+'/import-ai-results',{
+    method:'POST',
+    body:{
+      schema_version:'evidenceqa_browser_v1',
+      question_id:result.question_id,question_text:result.question_text,
+      candidates:[{passage_id,answer,start,end,score:out.score}],
+      verification:{passage_id,claim:out.claim,...out.scores}
+    }
+  })
 }

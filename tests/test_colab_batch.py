@@ -155,3 +155,30 @@ def test_colab_notebook_batch_cell_is_valid_json_and_python():
     assert "evidenceqa_ai_batch_v1" in src
     assert "files.upload()" in src
     assert "files.download(" in src
+
+
+def test_browser_ai_history_and_claim(client):
+    h, _ = register_and_login(client, "browser@example.com")
+    text = "The campus library opens at eight on weekdays."
+    asked = _create_question(client, h, text, "When does the campus library open?")
+    pid = asked["retrieved_bm25"][0]["passage_id"]
+    url = f"/api/qa/history/{asked['question_id']}"
+    scores = dict(passage_id=pid, entailment=.95, contradiction=.02, neutral=.03)
+    body = dict(schema_version="evidenceqa_browser_v1", question_id=asked["question_id"],
+                question_text=asked["question_text"], candidates=[dict(passage_id=pid, answer="eight", score=.8)],
+                verification=dict(scores, claim=text))
+    assert client.post(url+"/import-ai-results", headers=h, json=body).status_code == 200
+    saved = client.get(url, headers=h).json()
+    assert saved["mode_used"] == "browser"
+    assert saved["best_answer"]["answer_text"] == "eight"
+    assert saved["verification"]["label"] == "SUPPORTED"
+    assert client.post(url+"/import-ai-results", headers=h, json=body).status_code == 409
+    path = "/api/verification/claim"
+    request = dict(claim=text, browser_only=True)
+    assert client.post(path, headers=h, json=request).json()["status"] == "browser_pending"
+    request["browser_scores"] = dict(scores, passage_id=pid+1)
+    assert client.post(path, headers=h, json=request).status_code == 409
+    request["browser_scores"] = scores
+    result = client.post(path, headers=h, json=request).json()
+    assert result["cloud_status"] == "browser"
+    assert result["verification"]["label"] == "SUPPORTED"

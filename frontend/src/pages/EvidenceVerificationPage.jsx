@@ -1,3 +1,4 @@
+import { infer } from './BrowserAnswer'
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ShieldCheck, Loader2, Trash2, AlertCircle, BookOpen } from 'lucide-react'
@@ -13,6 +14,7 @@ export default function EvidenceVerificationPage() {
   const { settings } = useAuth()
   const toast = useToast()
 
+  const [browserAI, setBrowserAI] = useState(false)
   const [claim, setClaim] = useState('')
   const [retriever, setRetriever] = useState('bm25')
   const [topK, setTopK] = useState(5)
@@ -44,10 +46,15 @@ export default function EvidenceVerificationPage() {
     setSubmitting(true)
     setResult(null)
     try {
-      const data = await apiRequest('/api/verification/claim', {
-        method: 'POST',
-        body: { claim: claim.trim(), retriever, top_k: Number(topK) },
-      })
+      const body = { claim: claim.trim(), retriever, top_k: Number(topK), browser_only: browserAI }
+      const request = payload => apiRequest('/api/verification/claim',{method:'POST',body:payload})
+      let data = await request(body)
+      if (browserAI && data.retrieved_evidence?.length) {
+        if (data.status !== 'browser_pending') throw new Error('Restart the updated backend for Browser AI.')
+        const source = data.retrieved_evidence[0]
+        const out = await infer(body.claim,[source],true)
+        data = await request({...body,browser_scores:{passage_id:source.passage_id,...out.scores}})
+      }
       setResult(data)
       if (data.status === 'verified') {
         toast.success(`Claim verified: ${data.verification?.label || 'Done'}`)
@@ -77,15 +84,15 @@ export default function EvidenceVerificationPage() {
       <div>
         <h1 className="text-2xl font-bold text-navy-900 dark:text-white">Evidence Verification</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Enter any factual statement to retrieve supporting evidence from your documents and classify it using a pretrained MNLI model (in Cloud AI Mode).
+          Enter any factual statement to retrieve supporting evidence from your documents and classify it using a pretrained MNLI model in Browser AI or Cloud AI Mode.
         </p>
       </div>
 
-      {!isCloudReady && (
+      {!isCloudReady && !browserAI && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200 flex items-start gap-2.5">
           <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
-            <strong>AI verification unavailable — Cloud AI Mode is inactive.</strong> Submitting a claim will retrieve candidate evidence passages locally, but will <em>not</em> fabricate an NLI verdict.{' '}
+            <strong>Enable Browser AI below for local verification.</strong> Submitting a claim will retrieve candidate evidence passages locally, but will <em>not</em> fabricate an NLI verdict.{' '}
             <Link to="/settings" className="underline font-semibold">
               Configure Hugging Face Spaces or Google Colab in Settings
             </Link>{' '}
@@ -96,6 +103,7 @@ export default function EvidenceVerificationPage() {
 
       {/* Form */}
       <form onSubmit={handleVerify} className="card p-6 space-y-4">
+          <label className="block text-sm"><input type="checkbox" disabled={submitting} checked={browserAI} onChange={e=>{setBrowserAI(e.target.checked);setResult(null)}} /> Browser AI · Download MobileBERT on demand and check the first 180 words of the top passage locally.</label>
         <div>
           <label className="label-text" htmlFor="claim-input">Factual Claim to Verify</label>
           <textarea
@@ -175,6 +183,7 @@ export default function EvidenceVerificationPage() {
                     <div key={m.k} className="rounded-lg bg-slate-50 p-3 dark:bg-navy-950/70">
                       <div className="text-xs text-slate-500 dark:text-slate-400">{m.k} Probability</div>
                       <div className={`text-2xl font-bold font-mono ${m.cls}`}>{(m.v * 100).toFixed(2)}%</div>
+                      <div className="h-2 rounded bg-slate-200 overflow-hidden"><div className={'h-full '+(m.k==='Entailment'?'bg-emerald-500':m.k==='Contradiction'?'bg-red-500':'bg-amber-500')} style={{width:(m.v*100)+'%'}} /></div>
                     </div>
                   ))}
                 </div>
@@ -226,7 +235,7 @@ export default function EvidenceVerificationPage() {
           <EmptyState
             icon={ShieldCheck}
             title="No verification verdicts yet"
-            description="Once you run claim verification or QA verification in Cloud AI Mode, every NLI record is stored here."
+            description="Once you run claim verification or QA verification in Browser AI or Cloud AI Mode, every NLI record is stored here."
           />
         ) : (
           <div className="space-y-3">

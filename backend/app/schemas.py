@@ -324,7 +324,16 @@ class QuestionHistoryItem(BaseModel):
     created_at: datetime
 
 
+class BrowserClaimScores(BaseModel):
+    passage_id: int
+    entailment: float = Field(ge=0, le=1)
+    contradiction: float = Field(ge=0, le=1)
+    neutral: float = Field(ge=0, le=1)
+
+
 class IndependentClaimRequest(BaseModel):
+    browser_only: bool = False
+    browser_scores: BrowserClaimScores | None = None
     claim: str = Field(..., min_length=5, max_length=1000)
     retriever: Literal["tfidf", "bm25"] = "bm25"
     top_k: int = Field(default=5, ge=1, le=10)
