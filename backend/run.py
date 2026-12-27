@@ -36,13 +36,13 @@ class AppServer(uvicorn.Server):
         # Only this child gets the selected API target. Use Vite's same-origin proxy.
         env = dict(os.environ, EVIDENCEQA_BACKEND=url, VITE_API_BASE_URL="")
         self.frontend = subprocess.Popen(
-            ["node", "node_modules/vite/bin/vite.js", "--strictPort", "--open"],
+            ["node", "node_modules/vite/bin/vite.js", "--open"],
             cwd=ROOT.parent / "frontend", env=env,
         )
 
     async def on_tick(self, counter):
         if self.frontend and self.frontend.poll() is not None:
-            print("Frontend stopped. Close any older Vite server on port 5173 before relaunching.")
+            print("Frontend exited. Check the Vite output above for details.")
             self.should_exit = True
         return await super().on_tick(counter)
 
