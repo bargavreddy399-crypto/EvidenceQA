@@ -36,22 +36,41 @@ function decide(logits,labels) {
   return {scores, verdict}
 }
 
-self.onmessage = async ({data:{question,text}}) => {
+// Match tokenizer spacing around punctuation, preserving original source offsets.
+// Never substitute a generated answer or match a fragment inside a word.
+function locate(context, decoded) {
+  const parts = decoded?.trim().match(/[\p{L}\p{M}\p{N}]+|[^\s]/gu)
+  if (!parts || !/[\p{L}\p{N}]/u.test(decoded) || parts.length>80) return null
+  const word = x=>/[\p{L}\p{M}\p{N}]/u.test(x)
+  const pattern = parts.map((part,i)=>{
+    const gap = i===0 ? '' : word(parts[i-1]) && word(part) ? '\\s+' : '\\s*'
+    return gap + part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
+  }).join('')
+  const edge = '[\\p{L}\\p{M}\\p{N}]'
+  const found = new RegExp((word(parts[0])?'(?<!'+edge+')':'')+pattern+
+    (word(parts.at(-1))?'(?!'+edge+')':''),'iu').exec(context)
+  return found && {start:found.index,answer:found[0]}
+}
+
+self.onmessage = async ({data:{question,passages}}) => {
   try {
     models ||= loadModels()
     const {qa,tokenizer,nli} = await models
-    const context = text.trim().split(/\s+/).slice(0,180).join(' ')
-    const prediction = await qa(question,context)
-    const span = (prediction.answer || '').trim()
-    const start = context.toLowerCase().indexOf(span.toLowerCase())
-    if (!span || start<0) return self.postMessage({error:'No matching answer span. Review the retrieved text below.'})
-    const answer = context.slice(start,start+span.length)
-    const claim = statement(question,answer)
-    const input = tokenizer(context,{text_pair:claim})
-    if (input.input_ids.dims.at(-1)>512) return self.postMessage({error:'Passage and claim too long. Try a shorter passage.'})
-    const {logits} = await nli(input)
-    self.postMessage({answer,claim,context,start,...decide(Array.from(logits.data),nli.config.id2label)})
-  } catch (err) {
+    for (const [index,text] of passages.entries()) {
+      const context = text.trim().split(/\s+/).slice(0,180).join(' ')
+      const raw = await qa(question,context,{top_k:3})
+      const predictions = Array.isArray(raw) ? raw : [raw]
+      if (!predictions[0]?.answer?.trim()) continue
+      const match = predictions.map(p=>locate(context,p?.answer)).find(Boolean)
+      if (!match) continue
+      const claim = statement(question,match.answer)
+      const input = tokenizer(context,{text_pair:claim})
+      if (input.input_ids.dims.at(-1)>512) continue
+      const {logits} = await nli(input)
+      return self.postMessage({...match,index,claim,context,...decide(Array.from(logits.data),nli.config.id2label)})
+    }
+    self.postMessage({error:'No source-matched answer in the checked passages. Try a narrower question or review the local results below.'})
+  } catch {
     models = null
     self.postMessage({error:'Browser model unavailable. Check your connection and retry. Local retrieval is still available.'})
   }

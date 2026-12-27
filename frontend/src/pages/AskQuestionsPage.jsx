@@ -360,7 +360,7 @@ export default function AskQuestionsPage() {
             <label className="block text-sm">
               <input type="checkbox" checked={browserAI} disabled={submitting}
                 onChange={e=>{setBrowserAI(e.target.checked);setUseCloud(false);setPreviewId(null)}} />
-              {' '}Browser AI preview · one CPU thread, top passage only. Downloads two compact models and runtime from Hugging Face and jsDelivr on demand. No cloud inference. Uncheck to stop.
+              {' '}Browser AI preview · one CPU thread, up to three passages. Downloads two compact models and runtime from Hugging Face and jsDelivr on demand. No cloud inference. Uncheck to stop.
             </label>
           </form>
           {browserAI && result && previewId === result.question_id &&
