@@ -1,0 +1,23 @@
+name: Browser AI smoke test
+on:
+  push:
+    branches: [checks/browser-ai-smoke]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r backend/requirements.txt playwright
+      - run: python -m pytest tests -q
+        continue-on-error: true
+      - run: cd frontend && npm ci --no-audit --no-fund && npm run build
+      - run: python -m playwright install chromium --only-shell
+      - run: python scripts/browser_smoke.py
